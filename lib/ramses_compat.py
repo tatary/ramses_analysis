@@ -189,6 +189,41 @@ def rt_groups(infofile):
     return L0, L1
 
 
+def rt_group_egy(infofile):
+    """info_rt_XXXXX.txt から各群の平均光子エネルギー egy [eV] の list を読む (群 1 から順)。
+
+    読めなければ None。egy は星のスペクトルに合わせて計算中に更新されるので出力ごとに違う。
+    """
+    outdir, step = _outdir_step(infofile)
+    fn = os.path.join(outdir, "info_rt_%05d.txt" % step)
+    if not os.path.isfile(fn):
+        return None
+    egy = []
+    with open(fn) as f:
+        for line in f:
+            if line.split("[")[0].strip() == "egy" and "=" in line:
+                egy.append(float(line.split("=")[1].split()[0]))
+    return egy if len(egy) > 0 else None
+
+
+# Habing flux [erg cm-2 s-1] (RAMSES の光電加熱の G0 と同じ規格化)
+HABING_FLUX = 1.6e-3
+_EV_ERG = 1.602176634e-12
+
+
+def rt_G0_factors(infofile):
+    """G0 = sum_i fac[i] * (群 i の光子フラックス c*Np [cm-2 s-1]) となる {群番号: fac} を返す。
+
+    RAMSES (rt_cooling_module, PEH_all_FUV) と同じ定義: 5.4 < egy <= 13.6 eV の群
+    (FUV と LW) のエネルギーフラックスの和を Habing flux 1.6e-3 erg cm-2 s-1 で割る。
+    egy が読めなければ空の辞書。
+    """
+    egy = rt_group_egy(infofile)
+    if egy is None:
+        return {}
+    return {i + 1: e * _EV_ERG / HABING_FLUX for i, e in enumerate(egy) if 5.4 < e <= 13.6}
+
+
 def rt_group_ids(infofile, verbose=False):
     """RT 群の名前 -> 群番号 (1 始まり; yt の Photon_density_N の N) の辞書を返す。
 
@@ -307,6 +342,7 @@ def load(infofile, fields=None, extra_particle_fields=None, verbose=True, **kwar
     add_family_filters(ds)
 
     ds.rt_group_ids = rt_group_ids(infofile)
+    ds.rt_G0_factors = rt_G0_factors(infofile)
     ds.is_two_tier = two_tier
 
     if verbose:

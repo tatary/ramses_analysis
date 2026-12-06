@@ -18,7 +18,7 @@ nohup python ~/src/ramses_analysis/update_analysis.py M1e10_in_M5e11 -np 4 > M1e
   中身が揃っていない `output_NNNNN` (転送中の空ディレクトリなど) は無視する。
 - stage 1: Rockstar のハローカタログ。stage 2: halo / sim の図と動画、radial profile、halo の時間発展、BH の時間発展。
 - `-sb/-se` で範囲指定、`--force_renew_png` で作り直し、`--skip "radial galaxy"` でタスクを省く、
-  `-pvs` で変数 (放射は `J21 NpLW NpHI Np1..Np5`)、`-wl_halo/-wl_sim` で図の幅 [kpc]。
+  `-pvs` で変数 (放射は `J21 G0 NpLW NpHI Np1..Np5`)、`-wl_halo/-wl_sim` で図の幅 [kpc]。
 - `conda run -n ytrock ...` で呼ぶときは `--no-capture-output` を付ける (付けないと終了まで出力が見えない)。
 
 結果: `<run_name>/analysis/NNNNN/{halo1,halo2,sim}/*.png`, `<run_name>/movie/`, `<run_name>/time_evolution/`。
@@ -41,6 +41,10 @@ nohup python ~/src/ramses_analysis/update_analysis.py M1e10_in_M5e11 -np 4 > M1e
   - `fields=` を渡すと RT 変数に hydro の名前が付く不具合の回避。
   - 粒子の `birth_time` を生の値 `particle_birth_epoch` として読む (yt に conformal time として変換させない)。
   - family 3-9 を particle type `POPIII, supernova, dead, BH, SFC, PSC, sink_cloud` として登録。
+- 放射の強度: `J21` は LW 群 (11.2-13.6 eV) の平均強度 [1e-21 erg/s/cm2/Hz/sr] (平均 12.4 eV、幅 2.4 eV の決め打ち)。
+  `G0` は平均エネルギーが 5.4-13.6 eV の群 (FUV + LW) のエネルギーフラックスの和を Habing flux 1.6e-3 erg/cm2/s で割ったもの。
+  RAMSES の光電加熱 (`PEH_all_FUV`) の G0 と同じ定義で、群の平均エネルギーは `info_rt` の `egy` を使う
+  (`ramses_compat.rt_G0_factors(infofile)`、`ds.rt_G0_factors`)。
 - `ramses_compat.load_rockstar(fn)`: rockstar-galaxies の halo 構造体 (288 bytes) を yt に読ませる。
 - `ramses_compat.merge_halo_catalogs(...)`: MPI 実行で rank ごとに分かれた halo catalog を 1 つにまとめる。
 
@@ -54,11 +58,12 @@ from ugvtk import ugvtk_load
 ugvtk_load.list_sets(datadir)                  # {prefix: {nstep: [level, ...]}}
 d = ugvtk_load.load(datadir, 'SFC12_1.0Myr')   # nstep 省略で最新
 g = d[d['levels'][-1]]                         # 一番細かい level
-g['x'], g['nH'], g['T'], g['Np_LW'], g['J21']  # 座標 [pc] と (NI,NI,NI) の配列
+g['x'], g['nH'], g['T'], g['Np_LW'], g['J21'], g['G0']  # 座標 [pc] と (NI,NI,NI) の配列
 ```
 
 VTK の中の放射は `Np_bin1..` と群番号で書かれているので、`info_rt` から判定した名前 (`Np_FUV`, `Np_LW`, ...) を付ける。
-実データでの確認はまだ (2026-12-06 時点でこのマシンに `ugvtk/` が無い; RAMSES の writer を真似た合成ファイルでは確認済み)。
+ks 版ランの実データ (`4sigmaM10/pop2_compare/C_eps1`, `5sigmaM5e10`) で読めることを確認済み (2026-12-06)。
+takashi 版のコードが書いた VTK は未確認 (現行のランにまだ `ugvtk/` が無い)。
 
 ## 元のライブラリから直した点 (形式以外)
 

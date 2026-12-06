@@ -75,7 +75,7 @@ parser.add_argument('-ids', '--halo_ids', type=str, default='1 2',
                     help='halo ids (mass order) to be plotted (default: "1 2")')
 parser.add_argument('-pvs', '--plot_variables', type=str,
                     default='pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2',
-                    help='variables for various_movies.py (radiation: J21 NpLW NpHI Np1 ... Np5)')
+                    help='variables for various_movies.py (radiation: J21 G0 NpLW NpHI Np1 ... Np5)')
 parser.add_argument('-wl_halo', type=str, default='003 01 03 1 3 10 100',
                     help='plot widths [kpc] for halos')
 parser.add_argument('-wl_sim', type=str, default='10 100 whole',

@@ -55,27 +55,42 @@ def list_sets(datadir):
     return sets
 
 
-def group_ids(datadir):
-    """datadir の最新の info_rt から RT 群の名前 -> 番号 の辞書を返す (無ければ ks 版の並び)"""
+def _latest_info(datadir):
     steps = ramses_compat.complete_steps(datadir)
     if len(steps) == 0:
         # 揃った出力が無くても info_rt だけあれば使う
         infos = sorted(glob.glob(os.path.join(datadir, "output_*", "info_rt_*.txt")))
         if len(infos) == 0:
-            return dict(ramses_compat.RT_GROUPS_KS)
-        info = infos[-1].replace("info_rt_", "info_")
-    else:
-        info = os.path.join(datadir, "output_%05d/info_%05d.txt" % (steps[-1], steps[-1]))
+            return None
+        return infos[-1].replace("info_rt_", "info_")
+    return os.path.join(datadir, "output_%05d/info_%05d.txt" % (steps[-1], steps[-1]))
+
+
+def group_ids(datadir):
+    """datadir の最新の info_rt から RT 群の名前 -> 番号 の辞書を返す (無ければ ks 版の並び)"""
+    info = _latest_info(datadir)
+    if info is None:
+        return dict(ramses_compat.RT_GROUPS_KS)
     return ramses_compat.rt_group_ids(info)
 
 
-def read_file(fn, ids=None, verbose=False):
+def G0_factors(datadir):
+    """datadir の最新の info_rt から G0 の係数 {群番号: <hnu>/Habing flux} を返す (無ければ空)。
+
+    群の平均エネルギーは最新の出力のものを使う (VTK を書いた時刻のものではない)。
+    """
+    info = _latest_info(datadir)
+    return {} if info is None else ramses_compat.rt_G0_factors(info)
+
+
+def read_file(fn, ids=None, verbose=False, g0fac=None):
     """VTK ファイル 1 個を読んで辞書を返す。
 
     キー: 'x','y','z' (セル中心 [pc])、'zred'、'time' [Myr]、および変数。
     変数名は VTK の名前から単位の [..] を外したもの (nH, T, vx, vy, vz, Zmetal, yHI, yH2,
     yHII, yHeI, yHeII, yHeIII, Np_bin1.., phi_grav, rhoDM, rhostar)。
     ids (RT 群の名前 -> 番号) を渡すと Np_<名前> と J21 も入る。
+    g0fac (G0_factors の戻り値) を渡すと G0 (5.6-13.6 eV, Habing 単位) も入る。
     """
     if verbose:
         xu, yu, zu, ug, step, time, zred = ugvtk_util.read(fn)
@@ -95,6 +110,8 @@ def read_file(fn, ids=None, verbose=False):
             cgs_c = 2.99792458e10
             cgs_h = 6.62606876e-27
             g["J21"] = 1e21 * cgs_c / (4 * np.pi) * 12.4 / (2.4 / cgs_h) * g["Np_LW"]
+    if g0fac and all("Np_bin%d" % ig in g for ig in g0fac):
+        g["G0"] = sum(fac * 2.99792458e10 * g["Np_bin%d" % ig] for ig, fac in g0fac.items())
     return g
 
 
@@ -116,10 +133,11 @@ def load(datadir, prefix, nstep=None, levels=None, verbose=False):
     if levels is None:
         levels = sets[prefix][nstep]
     ids = group_ids(datadir)
+    g0fac = G0_factors(datadir)
     d = {"prefix": prefix, "nstep": nstep, "levels": list(levels), "group_ids": ids}
     for level in levels:
         fn = os.path.join(datadir, "ugvtk", "%s.%d.%d.vtk" % (prefix, nstep, level))
-        d[level] = read_file(fn, ids=ids, verbose=verbose)
+        d[level] = read_file(fn, ids=ids, verbose=verbose, g0fac=g0fac)
         d["zred"] = d[level]["zred"]
         d["time"] = d[level]["time"]
     return d

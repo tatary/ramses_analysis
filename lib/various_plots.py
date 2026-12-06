@@ -120,7 +120,7 @@ parser.add_argument('-wl', '--width_list',  type=str, default='whole',
 parser.add_argument('--DM_only', action='store_true',
                     help='skip hydro shapshots')
 parser.add_argument('-pvs', '--plot_variables',type=str, default='nH T nT',
-                    help='variables to be plotted (either nH,T,nHproj,Tproj,yH2,yHII,Sigma,phi,phiproj,pDM,DMhalo,pStar,pSFC,Mach,metal,sStar,sDM,nT,MachT,nmetal,nyH2,nyHII,nJ21,metalyH2,MF,J21,cluster,Np1,Np2,Np3,Np4,Np5,prs,refvar)')
+                    help='variables to be plotted (either nH,T,nHproj,Tproj,yH2,yHII,Sigma,phi,phiproj,pDM,DMhalo,pStar,pSFC,Mach,metal,sStar,sDM,nT,MachT,nmetal,nyH2,nyHII,nJ21,metalyH2,MF,J21,G0,cluster,Np1,Np2,Np3,Np4,Np5,prs,refvar)')
 parser.add_argument('-sm', '--star_marker',type=str, 
                     help='marker for star annotation (either cross, dot)')
 parser.add_argument('-ax', '--plot_axis',type=str, default='xyz',
@@ -194,7 +194,7 @@ print ("plot variables: {:}".format(pvars))
 #consistency check
 if args.DM_only:
     for pvar in pvars:
-        if pvar in ["nH","nHproj","Sigma","pStar","mStar","pSFC","cluster","T","Tproj","Mach","metal","yHI","yHII","yH2","sStar","J21","NpLW","NpHI","Np1","Np2","Np3","Np4","Np5","prs","refvar"]:
+        if pvar in ["nH","nHproj","Sigma","pStar","mStar","pSFC","cluster","T","Tproj","Mach","metal","yHI","yHII","yH2","sStar","J21","G0","NpLW","NpHI","Np1","Np2","Np3","Np4","Np5","prs","refvar"]:
             print ("DM-only option is not compatible with pvar = {:} in pvars\nexiting...".format(pvar))
             sys.exit()
 
@@ -358,6 +358,19 @@ def _J21(field, data):
         return J21
 
 
+#G0 (FUV energy flux, 5.6-13.6 eV = FUV + LW groups, in units of the Habing flux 1.6e-3 erg cm-2 s-1)
+#same definition as in RAMSES (rt_cooling_module, PEH_all_FUV); group energies are read from info_rt
+def _G0(field, data):
+    from yt.frontends.ramses.field_handlers import RTFieldFileHandler
+    p = RTFieldFileHandler.get_rt_parameters(ds).copy()
+    p.update(ds.parameters)
+    G0 = 0.0
+    for ig, fac in G0_FACTORS.items():
+        #Photon_density*unit_pf = c*Np [cm-2 s-1] (independent of rt_c_frac in steady states)
+        G0 = G0 + fac * data['ramses-rt','Photon_density_%d'%ig]*p["unit_pf"]
+    return yt.YTArray(G0, '1')
+
+
 #physical LW photon density (independent of rt_c_frac in steady states)
 def _NpLW(field, data):
     if IG_LW is not None:
@@ -388,6 +401,7 @@ ds = ramses_compat.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
 #RT群の番号 (並びはコードによって違うので info_rt のエネルギー範囲から判定)
 IG_LW = ds.rt_group_ids.get('LW')  #LW (11.2-13.6 eV)
 IG_HI = ds.rt_group_ids.get('HI')  #HI ionizing (13.6-24.59 eV)
+G0_FACTORS = ds.rt_G0_factors      #{group: <hnu>/Habing flux} for the groups in 5.6-13.6 eV
 
 if not args.DM_only:
     ds.add_field(("gas","my_H_nuclei_density"),function=_my_H_nuclei_density, units="cm**-3", sampling_type="cell")
@@ -401,6 +415,8 @@ if not args.DM_only:
     ds.add_field(("gas","yH2_floor"),function=_yH2_floor, units="1",sampling_type="cell")
     ds.add_field(("gas","J21"),function=_J21, units="1",sampling_type="cell")
     ds.add_field(("gas","NpLW"),function=_NpLW, units="1",sampling_type="cell")
+    if len(G0_FACTORS) > 0:
+        ds.add_field(("gas","G0"),function=_G0, units="1",sampling_type="cell")
     ds.add_field(("gas","NpHI"),function=_NpHI, units="1",sampling_type="cell")        
 
 #meta data
@@ -665,6 +681,8 @@ def generate_plot_object(var,axis,center=None,data_source=None,width_str=None,ti
         var_yt = "potential"
     elif var == 'J21':
         var_yt = 'J21'
+    elif var == 'G0':
+        var_yt = 'G0'
     elif var == 'NpLW':
         var_yt = 'NpLW'
     elif var == 'NpHI':
@@ -717,7 +735,7 @@ def generate_plot_object(var,axis,center=None,data_source=None,width_str=None,ti
     #プロット作成
     #------------------- disk以外の場合 ----------------#
     if object_type != "disk":
-        if var in ["nH","T","Mach","metal","yHI","yHII","yH2","phi","J21","NpLW","NpHI","Np1","Np2","Np3","Np4","Np5","prs","refvar"]:
+        if var in ["nH","T","Mach","metal","yHI","yHII","yH2","phi","J21","G0","NpLW","NpHI","Np1","Np2","Np3","Np4","Np5","prs","refvar"]:
             p=yt.SlicePlot(ds, axis, var_yt,center=center,data_source=data_source,width=width,axes_unit=axes_unit)
         elif var in ["Sigma","sStar","sDM"]:
             #data_source.max_level = max(0,data_source.max_level - 1) #** ERROR ** this leads to strange cic plots
@@ -957,7 +975,7 @@ def generate_plot_object(var,axis,center=None,data_source=None,width_str=None,ti
         p.set_cmap(field=var_yt, cmap = 'kelp')
     elif var_yt in ["density", "star_cic", "DM_cic", "pressure"]:
         p.set_cmap(field=var_yt, cmap = 'jet')
-    elif var_yt in ["J21","NpLW","NpHI","photon_density_1","photon_density_2","photon_density_3","photon_density_4","photon_density_5"]:
+    elif var_yt in ["J21","G0","NpLW","NpHI","photon_density_1","photon_density_2","photon_density_3","photon_density_4","photon_density_5"]:
         p.set_cmap(field=var_yt, cmap = 'plasma')
     elif var_yt == ('star', 'particle_mass'):
         p.set_cmap(field=var_yt, cmap = 'inferno')
@@ -1657,6 +1675,15 @@ def generate_plots(title=None, center=None,data_source=None,width_str=None):
         else:
             generate_plot("J21", plot_axis,title=title, center=center,data_source=region,width_str=width_str,velocity=False,halos=False,star_marker=None,file_info=infofile_fp,vmin=1e0,vmax=1e5)
         
+    #G0
+    if 'G0' in pvars:
+        if len(G0_FACTORS) == 0:
+            print ("G0: no group in 5.6-13.6 eV (or no egy in info_rt) -> skipped")
+        else:
+            #default range: J21 = 1 in the LW band alone corresponds to G0 = 4.6e-3
+            g0min, g0max = (vmin, vmax) if (vmin is not None or vmax is not None) else (1e-2, 1e4)
+            generate_plot("G0", plot_axis,title=title, center=center,data_source=region,width_str=width_str,velocity=False,halos=False,star_marker=None,file_info=infofile_fp,vmin=g0min,vmax=g0max)
+
     #NpLW
     if 'NpLW' in pvars: 
         generate_plot("NpLW", plot_axis,title=title, center=center,data_source=region,width_str=width_str,velocity=False,halos=False,star_marker=None,file_info=infofile_fp,vmin=vmin,vmax=vmax) 
