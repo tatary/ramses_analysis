@@ -78,7 +78,10 @@ import shutil
 
 #from yt.extensions.astro_analysis.halo_analysis.api import HaloCatalog
 #上の書き方だとp.annotate_halo()でエラーが発生、plot_modifications.py内でis_instanceの書き方に不整合？
-from yt.extensions.astro_analysis.halo_analysis.halo_catalog import HaloCatalog
+try:
+    from yt.extensions.astro_analysis.halo_analysis.halo_catalog import HaloCatalog
+except ImportError:
+    from yt_astro_analysis.halo_analysis import HaloCatalog #新しい yt_astro_analysis
 #from yt.extensions.attic.halo_mass_function.api import *
 
 #local library
@@ -86,6 +89,7 @@ sys.path.append(os.path.expanduser(DWARFDIR+'/python/lib'))
 
 #scale factorのtableを取得するための関数
 from get_scale_factor_table import get_scale_factor_table
+import ramses_compat #出力形式 (ks版/takashi版) の違いを吸収するモジュール
 
 #------------------------------   paser  ----------------------------#
 parser = argparse.ArgumentParser(
@@ -305,7 +309,7 @@ def _yH2_floor(field, data):
 ###########################
 #yt.funcs.mylog.setLevel(1) #log表示レベルの設定
 
-ds = yt.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
+ds = ramses_compat.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
 
 if not args.DM_only:
     ds.add_field(("gas","my_temperature"),function=_my_temperature, units="K",sampling_type="cell")
@@ -461,7 +465,7 @@ if object_type == "sim":
     #全領域で計算
     print ('\n** plot around simulation box center')
     #計算領域の中心 in code_unit
-    pos_obj = yt.YTArray([0.5,0.5,0.5],input_units='code_length',registry = ds.unit_registry)
+    pos_obj = yt.YTArray([0.5,0.5,0.5],'code_length',registry = ds.unit_registry)
     
 
 #------- halo/dmaxの場合 -------#
@@ -481,7 +485,7 @@ elif object_type in ["halo","dmax"]:
 
     #halos_dsのcode_lengthが1となっていて、単純にcenter=pos_objとすると不整合が生じるのでunit registryを変更
     #他の量については、plot時の影響は無さそうなのでこのままでok
-    pos_obj = yt.YTArray(pos_obj.in_units('cm'),input_units='cm',registry = ds.unit_registry).in_units('code_length')
+    pos_obj = yt.YTArray(pos_obj.in_units('cm'),'cm',registry = ds.unit_registry).in_units('code_length')
 
     print ('\n** plot around %d th most massive halo **'%(i_obj))
     print ('mass: %4.2e Msun'%(mass_obj))    
@@ -565,7 +569,8 @@ print ('center = {:}\n-> limit the analysis to r < {:} to avoid possible problem
 
 
 #解析に用いる半径radiusの球を定義
-if args.rmax is not None:
+#(条件が逆になっていて -rmax が常に無視され、箱の境界までの球を取っていたのを修正 2026-12-06)
+if args.rmax is None:
     radius = r_comp_bnd
 else:
     radius = min(r_comp_bnd, ds.quan(args.rmax, "pc")) #次元を追加して計算ボックスまでの距離との小さい方を取得
@@ -576,7 +581,7 @@ sphere = ds.sphere(center,radius)
 #binを作る際の最小・最大の半径を定義
 #dxmin = sphere['gas','dx'].min().in_units('pc')
 dxmin = sphere['gas','dx'].min().to_value('pc')
-if args.rmin is not None:
+if args.rmin is None:
     rmin = dxmin
 else:
     rmin = min(args.rmin, dxmin)
@@ -649,7 +654,10 @@ print ('Ncell1D: ', Ncell1D)
 # bulk_vel = sphere_bulk.quantities.bulk_velocity()
 
 #total mass
-total_mass = sphere.quantities.total_mass()
+#total_mass = sphere.quantities.total_mass()
+#yt 4.4 では quantities.total_mass() が ('nbody','particle_mass') を複数の particle type (io, sink, sink_csv)
+#にまたがって読もうとして KeyError になるので、(gas, particle) を直接足す
+total_mass = ds.arr([sphere['gas','cell_mass'].sum().to_value('Msun'), sphere['io','particle_mass'].sum().to_value('Msun')], 'Msun')
 
 #particle info
 DM = sphere['DM','particle_mass'].in_units('Msun')                 #DM particles
@@ -725,35 +733,24 @@ if 'rt' in dir(ds.fields):
     p.update(ds.parameters)
     cgs_c =  2.99792458e10     #light velocity
 
-    if 'photon_density_1' in dir(ds.fields.rt):
-        NpLW = sphere['ramses-rt','Photon_density_1']*p["unit_pf"]/cgs_c
-    else:
-        NpLW = None
-    if 'photon_density_2' in dir(ds.fields.rt):
-        NpHI = sphere['ramses-rt','Photon_density_2']*p["unit_pf"]/cgs_c
-    else:
-        NpHI = None
-    if 'photon_density_3' in dir(ds.fields.rt):
-        NpHeI = sphere['ramses-rt','Photon_density_3']*p["unit_pf"]/cgs_c
-    else:
-        NpHeI = None
-    if 'photon_density_4' in dir(ds.fields.rt):
-        NpHeII = sphere['ramses-rt','Photon_density_4']*p["unit_pf"]/cgs_c
-    else:
-        NpHeII = None
-    if 'photon_density_5' in dir(ds.fields.rt):
-        NpXI = sphere['ramses-rt','Photon_density_5']*p["unit_pf"]/cgs_c
-    else:
-        NpXI = None
-    if 'photon_density_6' in dir(ds.fields.rt):
-        NpXII = sphere['ramses-rt','Photon_density_6']*p["unit_pf"]/cgs_c
-    else:
-        NpXII = None
-    if 'photon_density_7' in dir(ds.fields.rt):
-        NpXIII = sphere['ramses-rt','Photon_density_7']*p["unit_pf"]/cgs_c
-    else:
-        NpXIII = None
+    #RT群の番号は info_rt のエネルギー範囲から判定 (並びはコードによって違う)
+    #名前の付かない群 (ks版のX線の群など) は番号の小さい順に X1, X2, X3 とする
+    ig = ds.rt_group_ids
+    ngroups = int(p.get("nGroups", 0))
+    ig_X = [i for i in range(1,ngroups+1) if i not in ig.values()]
+    def _Np(i):
+        if i is None or i > ngroups: return None
+        return sphere['ramses-rt','Photon_density_%d'%i]*p["unit_pf"]/cgs_c
+    NpFUV = _Np(ig.get('FUV'))
+    NpLW = _Np(ig.get('LW'))
+    NpHI = _Np(ig.get('HI'))
+    NpHeI = _Np(ig.get('HeI'))
+    NpHeII = _Np(ig.get('HeII'))
+    NpXI = _Np(ig_X[0]) if len(ig_X) > 0 else None
+    NpXII = _Np(ig_X[1]) if len(ig_X) > 1 else None
+    NpXIII = _Np(ig_X[2]) if len(ig_X) > 2 else None
 else:
+    NpFUV = None
     NpLW = None
     NpHI = None
     NpHeI = None
@@ -812,6 +809,7 @@ Zm1D = np.full(Nr,np.nan)
 dEkin1D = np.full(Nr,np.nan)
 dEth1D = np.full(Nr,np.nan)
 dMom1D = np.full(Nr,np.nan)
+if NpFUV is not None: NpFUV1D = np.full(Nr,np.nan)
 if NpLW is not None: NpLW1D = np.full(Nr,np.nan) 
 if NpHI is not None: NpHI1D = np.full(Nr,np.nan) 
 if NpHeI is not None: NpHeI1D = np.full(Nr,np.nan)
@@ -881,6 +879,7 @@ for i in range(Nr):
     yHII_ave = (yHII[index_in_shell]*mass[index_in_shell]).sum()/dmass #total HI mass / total Hnuc mass
     yH2_ave = (yH2[index_in_shell]*mass[index_in_shell]).sum()/dmass #total HI mass / total Hnuc mass
     Zm_ave = (Zm[index_in_shell]*mass[index_in_shell]).sum()/dmass #total HI mass / total Hnuc mass
+    if NpFUV is not None: NpFUV_ave = (NpFUV[index_in_shell]*volume[index_in_shell]).sum()/dvolume #FUV photons / shell volume
     if NpLW is not None: NpLW_ave = (NpLW[index_in_shell]*volume[index_in_shell]).sum()/dvolume #LW photons / shell volume
     if NpHI is not None: NpHI_ave = (NpHI[index_in_shell]*volume[index_in_shell]).sum()/dvolume #HI ionizing photons / shell volume
     if NpHeI is not None: NpHeI_ave = (NpHeI[index_in_shell]*volume[index_in_shell]).sum()/dvolume #HeI ionizing photons / shell volume
@@ -920,6 +919,7 @@ for i in range(Nr):
     # if NpXII is not None: NpXII1D[i] = NpXII_ave.to_value('cm**-3')
     # if NpXIII is not None: NpXIII1D[i] = NpXIII_ave.to_value('cm**-3')
 
+    if NpFUV is not None: NpFUV1D[i] = NpFUV_ave
     if NpLW is not None: NpLW1D[i] = NpLW_ave
     if NpHI is not None: NpHI1D[i] = NpHI_ave
     if NpHeI is not None: NpHeI1D[i] = NpHeI_ave
@@ -1234,6 +1234,7 @@ fig, ax = plt.subplots()
 setup_fig_common(fig, ax)
 
 #plot
+if NpFUV is not None: ax.plot(rbin,NpFUV1D,label='FUV')
 if NpLW is not None: ax.plot(rbin,NpLW1D,label='LW')
 if NpHI is not None: ax.plot(rbin,NpHI1D,label='HI')
 if NpHeI is not None: ax.plot(rbin,NpHeI1D,label='HeI')

@@ -77,7 +77,10 @@ import yt
 
 #from yt.extensions.astro_analysis.halo_analysis.api import HaloCatalog
 #上の書き方だとp.annotate_halo()でエラーが発生、plot_modifications.py内でis_instanceの書き方に不整合？
-from yt.extensions.astro_analysis.halo_analysis.halo_catalog import HaloCatalog
+try:
+    from yt.extensions.astro_analysis.halo_analysis.halo_catalog import HaloCatalog
+except ImportError:
+    from yt_astro_analysis.halo_analysis import HaloCatalog #新しい yt_astro_analysis
 #from yt.extensions.attic.halo_mass_function.api import *
 
 from yt.data_objects.particle_filters import add_particle_filter
@@ -88,6 +91,7 @@ from yt.data_objects.particle_filters import add_particle_filter
 
 #scale factorのtableを取得するための関数
 from get_scale_factor_table import get_scale_factor_table
+import ramses_compat #出力形式 (ks版/takashi版) の違いを吸収するモジュール
 
 
 if __name__ == "__main__":
@@ -262,7 +266,7 @@ def read_parameter(step):
     #     return None
 
     #infoファイルのロード
-    ds = yt.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)        
+    ds = ramses_compat.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)        
 
     #meta data
     hubble_constant  = ds.hubble_constant                  #hubble_constant h [100 km/s/Mpc]
@@ -373,7 +377,7 @@ def read_step(step,q=None):
             return None
 
     #infoファイルのロード
-    ds = yt.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
+    ds = ramses_compat.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
 
     #------------ ハローカタログ -------------#
     #Rockstar -> FOF -> HOPの順で読み込めるか調べる
@@ -453,7 +457,7 @@ def read_step(step,q=None):
         else:
             print ('\n** around simulation box center')
             #計算領域の中心 in code_unit
-            pos_obj = yt.YTArray([0.5,0.5,0.5],input_units='code_length',registry = ds.unit_registry)
+            pos_obj = yt.YTArray([0.5,0.5,0.5],'code_length',registry = ds.unit_registry)
             boxsize_in_kpc = ds.domain_width.in_units('kpc')[0] #boxsize in [kpc]
             width = boxsize_in_kpc
 
@@ -485,7 +489,7 @@ def read_step(step,q=None):
 
         #halos_dsのcode_lengthが1となっていて、単純にcenter=pos_objとすると不整合が生じるのでunit registryを変更
         #他の量については、plot時の影響は無さそうなのでこのままでok
-        pos_obj = yt.YTArray(pos_obj.in_units('cm'),input_units='cm',registry = ds.unit_registry).in_units('code_length')
+        pos_obj = yt.YTArray(pos_obj.in_units('cm'),'cm',registry = ds.unit_registry).in_units('code_length')
         radius_obj = rvir_obj
 
 
@@ -751,6 +755,18 @@ if not is_zoom and object_type == 'zoom':
 #     if data_step is not None: 
 #         data_history.append(data_step)
 
+#サブプロセスが例外や sys.exit() で落ちると q に何も入らず、メインプロセスの q.get() が
+#永久に待ち続ける。落ちたときは traceback を表示して None を入れる (そのステップは飛ばす)。
+def read_step_safe(step,q):
+    try:
+        read_step(step,q)
+    except BaseException:
+        import traceback
+        print ("** ERROR ** read_step failed for step {:} -> skip this step".format(step), flush=True)
+        traceback.print_exc()
+        sys.stdout.flush(); sys.stderr.flush()
+        q.put(None)
+
 #-----------------------------------------------------------------------------
 # ** Parallel Ver. **
 #　少しややこしいが、Queueを使うことでサブプロセスで得られた結果をメインプロセスが取得可能
@@ -769,7 +785,7 @@ if __name__ == "__main__":
 
         #プロセスを開始
         for i in range(i0,i1):
-            parallel_proc[i] = Process(target=read_step, args=(steps[i],q))
+            parallel_proc[i] = Process(target=read_step_safe, args=(steps[i],q))
             parallel_proc[i].start()
 
         #データを読み取り

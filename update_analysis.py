@@ -1,320 +1,277 @@
-#! /usr/bin/python3
+#! /usr/bin/env python3
 # -*- coding: utf-8 -*-
-
-import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import subprocess
-import sys
-import numpy as np
-import glob
-import linecache
-import re
-from multiprocessing import Process, Lock
-import argparse
-import matplotlib.ticker as ticker
-import scipy
-import time
-import getpass
-
 
 #------------------------------------------------------------------------------#
 #
 # Description:
-#   tutorial_2024hokudai の RHD計算用のスクリプト
-#   anサーバで新しいデータに対応する図を作成しつつムービーを更新
-#   First galaxy formation計算に特化したスクリプト
-#   図の存在はハローカタログの存在から判定
-#   図とムービーの作成にはvarious_movies.pyを利用
-#   1Dプロファイルの作成にradial_movies.pyも利用
+#   ~/src/ramses (patch/takashi, sf_fg=.true.) で走らせた zoom-in RHD 計算用の
+#   解析スクリプト (ks 版 tutorial_2024hokudai/chatgpt_staged_fixed.py の takashi 版)
+#
+#   - 新しい出力に対してハローカタログ (Rockstar) を作成 (stage 1)
+#   - 図とムービーを作成・更新 (stage 2)
+#   図の存在はハローカタログの存在から判定する。
+#   図とムービーの作成には various_movies.py、1D プロファイルには radial_movies.py、
+#   時間発展には time_evolution/plot_galaxy_evolution.py, plot_BH_evolution.py を使う。
+#
+#   出力形式の違い (RT 群の並び、hydro 変数の数、粒子の descriptor、two-tier 分割)
+#   は lib/ramses_compat.py が吸収する。RT 群はこのコードではエネルギーの低い順
+#   (1 FUV, 2 LW, 3 HI, 4 HeI, 5 HeII; ks 版は LW, HI, HeI, HeII, FUV) だが、
+#   番号は info_rt_XXXXX.txt の groupL0 から判定するので決め打ちしていない。
 #
 # Example:
-#    python3 ~/ramses/tutorial/python/lib/tutorial_2024hokudai/update_analysis_RHD_tutorial.py tutorial_2024hokudai/L1Mpc_l8_RHD
+#   conda activate ytrock
+#   cd ~/synology2/smbh/analysis        # 図を置く場所 (この下に run_name のディレクトリができる)
+#   python ~/src/ramses_analysis/update_analysis.py M1e10_in_M5e11
+#   python ~/src/ramses_analysis/update_analysis.py M5e10_in_M1e12 -np 2
+#
+#   データは既定で /home/takashi/synology2/smbh/<run_name> から読む (-dd で変更)。
+#   --dry_run で実行するコマンドだけ表示する。
 #
 #------------------------------------------------------------------------------#
 
+import os
+import sys
+import glob
+import argparse
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-#-------- imoprt libraies --------#
+import numpy as np
 
-#environment dependent setup
-#set DWARFDIR, PYTHON, import matplotlib
-#from env_dep_setup import DWARFDIR,PYTHON,FFMPEG
-# ----------------- Concurrency Settings -----------------
-# Limit the number of concurrent subprocesses using ThreadPoolExecutor.
-
-MAX_PROCS = int(os.getenv("MAX_PROCS", "4"))  # Set via environment or default=4
-_TASKS = {1: [], 2: []}
-# --- Stage-aware task system (inserted) ---
-if isinstance(_TASKS, list):            # list → dict に変換 
-    _TASKS = {1: _TASKS, 2: []} 
-
-def queue_command(cmd, stage=2):        # どの行よりも先に再定義 
-    print(cmd, flush=True); 
-    _TASKS.setdefault(stage, []).append(cmd)
-# ------------------------------------------
-MAX_PROCS = 1
-#def queue_command(cmd):
-#    """Append a shell command for later execution with concurrency control."""
-#    print(cmd, flush=True)
-#    _TASKS.append(cmd)
-
-def _run_queued_commands():
-    """Execute queued commands respecting MAX_PROCS concurrency."""
-    if not _TASKS:
-        return
-    print(f"\n[INFO] Executing {{len(_TASKS)}} commands with up to {{MAX_PROCS}} concurrent processes.\n", flush=True)
-    with ThreadPoolExecutor(max_workers=MAX_PROCS) as executor:
-        future_to_cmd = {executor.submit(subprocess.run, cmd, shell=True): cmd for cmd in _TASKS}
-        for fut in as_completed(future_to_cmd):
-            cmd = future_to_cmd[fut]
-            try:
-                completed = fut.result()
-                if completed.returncode != 0:
-                    print(f"[ERROR] Command failed (return code={{completed.returncode}}): {{cmd}}", file=sys.stderr, flush=True)
-            except Exception as exc:
-                print(f"[EXCEPTION] Command generated an exception: {{cmd}} -> {{exc}}", file=sys.stderr, flush=True)
-# ---------------------------------------------------------
-
-
-# DWARFDIR = '~/ramses/dwarf'
-PYTHON='~/anaconda3/bin/python'
-#lib_path = DWARFDIR+'/python/lib'
-
-#lib_path = DWARFDIR+'/python/lib'
 #-------- set local library path --------#
-filedir = __file__.rsplit('/',1)[0]
-lib_path=filedir+'/..' #specific_analysisの1つ上のディレクトリ
+filedir = os.path.dirname(os.path.abspath(__file__))
+lib_path = filedir + '/lib'
+sys.path.append(lib_path)
+import ramses_compat
 
+PYTHON = sys.executable                      #このスクリプトを動かしている python (ytrock)
+DATA_BASE = '/home/takashi/synology2/smbh'   #run_name のディレクトリがある場所
 
-
-#------------------------------   paser  ----------------------------#
+#------------------------------   parser  ----------------------------#
 parser = argparse.ArgumentParser(
     formatter_class=argparse.RawDescriptionHelpFormatter,
-    description='''generate movie for general analysis of Ramses data'''
+    description='''update halo catalogs, plots and movies for a zoom-in RHD run of ~/src/ramses'''
 )
-parser.add_argument('run_name',help='parent_dir/run_dir (e.g., FG_v2/SFC_fstar01)')
+parser.add_argument('run_name', help='run directory name (e.g., M1e10_in_M5e11)')
+parser.add_argument('-dd', '--datadir', type=str, default='',
+                    help='data directory (default: {:}/<run_name>)'.format(DATA_BASE))
+parser.add_argument('-wd', '--workdir', type=str, default='',
+                    help='working directory for analysis results (default: ./<run_name>)')
 parser.add_argument('--force_renew_png', action='store_true',
                     help='renew pre-existing pngs')
-
+parser.add_argument('-sb', '--step_begin', type=int,
+                    help='first step to be analyzed (default: the step after the last halo catalog)')
+parser.add_argument('-se', '--step_end', type=int,
+                    help='last step to be analyzed (default: the last complete output)')
+parser.add_argument('-np', '--n_process', type=int, default=4,
+                    help='number of steps processed in parallel in each command (default: 4)')
+parser.add_argument('-np_hc', '--n_process_hc', type=int, default=4,
+                    help='number of Rockstar runs in parallel (each uses -nm_hc MPI processes; default: 4)')
+parser.add_argument('-nm_hc', '--n_mpi_hc', type=int, default=3,
+                    help='number of MPI processes for each Rockstar run (>= 3; default: 3)')
+parser.add_argument('--max_procs', type=int, default=int(os.getenv("MAX_PROCS", "1")),
+                    help='number of commands of a stage executed concurrently (default: 1 or $MAX_PROCS)')
+parser.add_argument('-ids', '--halo_ids', type=str, default='1 2',
+                    help='halo ids (mass order) to be plotted (default: "1 2")')
+parser.add_argument('-pvs', '--plot_variables', type=str,
+                    default='pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2',
+                    help='variables for various_movies.py (radiation: J21 NpLW NpHI Np1 ... Np5)')
+parser.add_argument('-wl_halo', type=str, default='003 01 03 1 3 10 100',
+                    help='plot widths [kpc] for halos')
+parser.add_argument('-wl_sim', type=str, default='10 100 whole',
+                    help='plot widths [kpc] for the simulation box')
+parser.add_argument('-nT_nth', type=float,
+                    help='normalization for star-formation threshold curve in nT plane (passed to various_movies.py)')
+parser.add_argument('--skip', type=str, default='',
+                    help='tasks to be skipped (any of: hc halo sim radial galaxy BH)')
+parser.add_argument('--dry_run', action='store_true',
+                    help='only print the commands')
 args = parser.parse_args()
+
+skip_tasks = args.skip.split()
+for task in skip_tasks:
+    if task not in ['hc', 'halo', 'sim', 'radial', 'galaxy', 'BH']:
+        print("unknown task in --skip: {:}\nexiting...".format(task))
+        sys.exit(1)
 
 #--------- initialization ------------#
 
-#username
-username = getpass.getuser()
-
 #workdir
-workdir='./'+args.run_name
-workdir = os.path.abspath(os.path.expanduser(workdir)) #full pathに変換
-print ("workdir: ", workdir)
+if args.workdir == '':
+    workdir = './' + args.run_name
+else:
+    workdir = args.workdir
+workdir = os.path.abspath(os.path.expanduser(workdir))
+print("workdir: ", workdir)
 
 #datadir
-datadir='/xd-work/{}/smbh/'.format(username)+args.run_name
-datadir = os.path.abspath(os.path.expanduser(datadir)) #full pathに変換
-print ("datadir: ", datadir)
-
-#check the type of run (star/SFC)
-if '/star_' not in args.run_name:
-    run_type = 'SFC'
+if args.datadir == '':
+    datadir = DATA_BASE + '/' + args.run_name
 else:
-    run_type = 'star'
-print ("run_type: ",run_type)
+    datadir = args.datadir
+datadir = os.path.abspath(os.path.expanduser(datadir))
+print("datadir: ", datadir)
 
+if os.path.realpath(workdir) == os.path.realpath(datadir):
+    print("workdir is the same as datadir: analysis/, movie/, ... will be created in the run directory")
 
+#------ 出力形式の確認 ------#
+#揃っている出力だけを使う (転送中・書きかけの空の output_XXXXX は除く)
+steps = np.array(ramses_compat.complete_steps(datadir), dtype=int)
+steps_all = sorted(int(d.rsplit('_', 1)[-1]) for d in glob.glob(datadir + '/output_[0-9]*'))
+if len(steps) == 0:
+    print("No complete output directory found under {:}\nexiting...".format(datadir))
+    sys.exit(1)
+steps_incomplete = [s for s in steps_all if s not in steps]
+print("steps of complete output directories: ", steps)
+if len(steps_incomplete) > 0:
+    print("incomplete (ignored) output directories: ", steps_incomplete)
 
-#------ outputディレクトリに対応するステップを取得 ------#
-steps = [] #ステップのリスト
-#アウトプットが存在するステップを取得
-output_dirs = glob.glob(datadir+'/output_*')
-#check existence of output_dir
-if len(output_dirs) == 0:
-    print ("No output directory found under {:}\nexiting...".format(datadir))
-    sys.exit()
-for output_dir in output_dirs:
-    step = int((output_dir.split('_')[-1])) # e.g output_00001 -> 000001
-    steps.append(step)
-
-steps=np.sort(steps) #ソート
-
-print ("steps of output directories: ", steps)
-
+infofile = datadir + "/output_%05d/info_%05d.txt" % (steps[-1], steps[-1])
+nvar = ramses_compat.hydro_nvar(infofile)
+L0, L1 = ramses_compat.rt_groups(infofile)
+group_ids = ramses_compat.rt_group_ids(infofile)
+print("format of output_%05d:" % steps[-1])
+print("  hydro variables: {:} -> {:}".format(nvar, ramses_compat.hydro_fields(infofile)))
+if L0 is not None:
+    print("  RT groups [eV]: " + ", ".join(
+        "{:d}: {:g}-{:g}".format(i + 1, a, b) for i, (a, b) in enumerate(zip(L0, L1))))
+print("  RT group ids: {:}".format(group_ids))
+print("  two-tier domain decomposition: {:}".format(ramses_compat.is_two_tier(infofile)))
 
 #---- ハローカタログが存在する最大のステップを取得 ----#
-#ハローカタログの候補
 hc_name_rock = "halo_catalogs_rock/catalog/catalog.0.h5"
 
-hc_steps = [] #ハローカタログが存在するステップ
+hc_steps = []
+for analysis_dir in glob.glob(workdir + '/analysis/[0-9]*'):
+    if os.path.isfile(analysis_dir + '/' + hc_name_rock):
+        hc_steps.append(int(analysis_dir.split('/')[-1]))
+hc_steps = np.sort(np.array(hc_steps, dtype=int))
+hc_step_max = hc_steps.max() if len(hc_steps) > 0 else 0
 
-analysis_dirs = glob.glob(workdir+'/analysis/*')
-for analysis_dir in analysis_dirs:
-    if os.path.isfile(analysis_dir+'/'+hc_name_rock):
-        step = int((analysis_dir.split('/')[-1])) # e.g analysis/00001 -> 000001
-        hc_steps.append(step)
-if len(hc_steps) > 0:
-    hc_step_max = max(hc_steps)
+print("steps with pre-existing halo catalogs: ", hc_steps)
+print("hc_step_max: ", hc_step_max)
+
+#---- 今回解析するステップ ----#
+steps_sel = steps
+if args.step_begin is not None:
+    steps_sel = steps_sel[steps_sel >= args.step_begin]
+if args.step_end is not None:
+    steps_sel = steps_sel[steps_sel <= args.step_end]
+
+#ハローカタログを新たに作るステップ
+if args.step_begin is not None:
+    steps_new = np.array([s for s in steps_sel if s not in hc_steps], dtype=int)
 else:
-    hc_step_max = 0
+    steps_new = steps_sel[steps_sel > hc_step_max]
 
-hc_steps = np.sort(hc_steps) #ソート
-
-print ("steps with pre-existing halo catalogs: ", hc_steps)
-print ("hc_step_max: ", hc_step_max)
-
-#---- 今回新たに解析するステップ ----#
-
-steps_new = steps[steps > hc_step_max] #ハローカタログが存在する最大のステップ以降のステップ
 if len(steps_new) > 0:
-    step_min = min(steps_new)
-    step_max = max(steps_new)
-    print ("step_min, step_max: ", step_min, step_max)
-    print ("steps for new analysis: ", steps_new)
+    print("steps for new halo catalogs: ", steps_new)
 else:
-    print ("no steps for new analysis")
-    
-if args.force_renew_png:
-    print ("generate new pngs for all steps because of force_renew_png option")
+    print("no steps for new halo catalogs")
 
-
-##################################################
-#            CALL PYTHON SCRIPTS                 #
-##################################################
-
-#------------------ハローカタログの作成 ---------------#
-if len(steps_new) > 0:
-    print ("create halo catalogs")
-    options = '-sb %d -se %d -np 6 -nm 3 --no_new_png --no_movie'%(step_min, step_max)
-    shell_cmmnd= PYTHON+' %s/various_movies.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-    print (shell_cmmnd, flush=True)
-    queue_command(shell_cmmnd, stage=1)
-
-#------------------図とムービーの作成 ---------------#
-print ("generate png files and movies")
-
-if args.force_renew_png:
-    print ("force_renew_png option is effective\n---> generate new pngs for all steps")
-    step_min = min(steps)
-    step_max = max(steps)
+#図を作るステップの範囲
+if args.force_renew_png or args.step_begin is not None:
+    steps_png = steps_sel
 else:
-    print ("force_renew_png option is not effective\n---> generate new pngs only for steps without pre-existing analyisis")
-    if len(steps_new) == 0:
-        print ("exit because there are no steps for new halo catalogs")
-        sys.exit()
+    steps_png = steps_new
+if len(steps_png) == 0:
+    print("exit because there are no steps for new analysis")
+    sys.exit()
+step_min = int(steps_png.min())
+step_max = int(steps_png.max())
+print("steps for new pngs: {:} - {:}".format(step_min, step_max))
 
-#option for step
-step_option = ' -sb {:} -se {:}'.format(step_min, step_max)
-
-#various_movies for halo1
-options ="-obj halo -id 1" + step_option 
-#options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '003 01 03 1 3 10 100' -np 18 --no_new_hc"
-options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '003 01 03 1 3 10 100' -np 4 --no_new_hc"
-if run_type == 'star':
-    options += " -nT_nth 9.089E+04" #because maximum level = 22 (default 25)
-shell_cmmnd= PYTHON+' %s/various_movies.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
-
-#various_movies for halo2
-options ="-obj halo -id 2" + step_option 
-#options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '003 01 03 1 3 10 100' -np 18 --no_new_hc"
-options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '003 01 03 1 3 10 100' -np 4 --no_new_hc"
-if run_type == 'star':
-    options += " -nT_nth 9.089E+04" #because maximum level = 22 (default 25)
-shell_cmmnd= PYTHON+' %s/various_movies.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
-
-#various_movies for sim
-options ="-obj sim" + step_option 
-#options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '10 100 whole' -np 18 --no_new_hc"
-options += " -pvs 'pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2' -wl '10 100 whole' -np 4 --no_new_hc"
-if run_type == 'star':
-    options += " -nT_nth 9.089E+04" #because maximum level = 22 (default 25)
-shell_cmmnd= PYTHON+' %s/various_movies.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
+#---------------- task queue (stage 1 -> stage 2) ----------------#
+_TASKS = {1: [], 2: []}
 
 
-#radial_movies for halo1
-options='-obj halo -id 1 -np 4 -rmin 0.1' + step_option     
-shell_cmmnd= PYTHON+' %s/radial_movies.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
-
-
-#plot_galaxy_evolution for halo1
-#options='-id 1 -np 18'
-options='-id 1 -np 4'
-shell_cmmnd= PYTHON+' %s/time_evolution/plot_galaxy_evolution.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
-
-
-#plot_BH_evolution
-options=''
-shell_cmmnd= PYTHON+' %s/time_evolution/plot_BH_evolution.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-print (shell_cmmnd, flush=True)
-queue_command(shell_cmmnd)
-
-
-#ugvtk around the first star (idp1)
-v_list = ['nH', 'T']
-bsize_list = ['1', '3', '10', '30', '100']
-pl_list = ['xy','yz','xz']
-for v in v_list:
-    for bsize in bsize_list:
-        for pl in pl_list:
-            outname = 'idp1_{}_b{}_{}.mp4'.format(v,bsize,pl)
-            #options='-v {} -prf idp1 -bsize {} -pl {} -ni -zaxis "0 0 1" -frame "0 0 0" -o {} -np 18'.format(v,bsize,pl,outname)
-            options='-v {} -prf idp1 -bsize {} -pl {} -ni -zaxis "0 0 1" -frame "0 0 0" -o {} -np 4'.format(v,bsize,pl,outname)
-            shell_cmmnd= PYTHON+' %s/ugvtk/movie2d.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-            print (shell_cmmnd, flush=True)
-            queue_command(shell_cmmnd)
-
-# #plot_SFC_history 
-# if run_type == 'SFC':
-#     options=''
-#     shell_cmmnd= PYTHON+' %s/time_evolution/plot_SFC_history.py %s -dd %s %s'%(lib_path,workdir,datadir,options)
-#     print (shell_cmmnd, flush=True)
-#     queue_command(shell_cmmnd)
-   
-
-# ----------------- Execute queued commands -----------------
-# ===== Stage-enabled overrides inserted by script =====
-# Ensure _TASKS is a dict keyed by stage number
-if isinstance(_TASKS, list):
-    _TASKS = {1: _TASKS, 2: []}
-
-# Override queue_command to accept stage argument
 def queue_command(cmd, stage=2):
     """Queue shell command for later execution in specified stage (default 2)."""
-    print(cmd, flush=True)
+    print("[stage {:}] {:}".format(stage, cmd), flush=True)
     _TASKS.setdefault(stage, []).append(cmd)
 
-# Override _run_queued_commands to execute stage by stage
-def _run_queued_commands():
-    """Execute queued commands in stage order with MAX_PROCS parallelism."""
-    if not _TASKS:
-        return
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    import subprocess, sys
 
+def _run_queued_commands():
+    """Execute queued commands in stage order with max_procs parallelism."""
+    #子プロセスの python3 / mpirun が ytrock のものになるように PATH の先頭に置く
+    env = os.environ.copy()
+    env["PATH"] = os.path.dirname(PYTHON) + os.pathsep + env.get("PATH", "")
+    nfail = 0
     for stage in sorted(_TASKS.keys()):
         cmds = _TASKS[stage]
         if not cmds:
             continue
-        print(f"\n[INFO] Stage {stage}: executing {len(cmds)} commands with up to {MAX_PROCS} concurrent processes.\n", flush=True)
-        with ThreadPoolExecutor(max_workers=MAX_PROCS) as executor:
-            future_to_cmd = {executor.submit(subprocess.run, c, shell=True): c for c in cmds}
+        print(f"\n[INFO] Stage {stage}: executing {len(cmds)} commands with up to {args.max_procs} concurrent processes.\n", flush=True)
+        with ThreadPoolExecutor(max_workers=args.max_procs) as executor:
+            future_to_cmd = {executor.submit(subprocess.run, c, shell=True, env=env): c for c in cmds}
             for fut in as_completed(future_to_cmd):
                 cmd = future_to_cmd[fut]
                 try:
                     completed = fut.result()
                     if completed.returncode != 0:
+                        nfail += 1
                         print(f"[ERROR] Command failed (return code={completed.returncode}): {cmd}", file=sys.stderr, flush=True)
                 except Exception as exc:
+                    nfail += 1
                     print(f"[EXCEPTION] {cmd} generated an exception: {exc}", file=sys.stderr, flush=True)
         print(f"[INFO] Stage {stage} completed.\n", flush=True)
-# =======================================================
+    return nfail
+
+
+##################################################
+#            CALL PYTHON SCRIPTS                 #
+##################################################
+common = '%s -dd %s' % (workdir, datadir)
+step_option = ' -sb {:} -se {:}'.format(step_min, step_max)
+plot_option = " -pvs '{:}' -np {:} --no_new_hc".format(args.plot_variables, args.n_process)
+if args.nT_nth is not None:
+    plot_option += " -nT_nth {:}".format(args.nT_nth)
+
+#------------------ ハローカタログの作成 (stage 1) ---------------#
+if len(steps_new) > 0 and 'hc' not in skip_tasks:
+    options = '-sb %d -se %d -np %d -nm %d --no_new_png --no_movie' % (
+        steps_new.min(), steps_new.max(), args.n_process_hc, args.n_mpi_hc)
+    queue_command(PYTHON + ' %s/various_movies.py %s %s' % (lib_path, common, options), stage=1)
+
+#------------------ 図とムービーの作成 (stage 2) ---------------#
+#various_movies for halos
+if 'halo' not in skip_tasks:
+    for i_halo in args.halo_ids.split():
+        options = "-obj halo -id {:}".format(i_halo) + step_option + " -wl '{:}'".format(args.wl_halo) + plot_option
+        queue_command(PYTHON + ' %s/various_movies.py %s %s' % (lib_path, common, options))
+
+#various_movies for sim
+if 'sim' not in skip_tasks:
+    options = "-obj sim" + step_option + " -wl '{:}'".format(args.wl_sim) + plot_option
+    queue_command(PYTHON + ' %s/various_movies.py %s %s' % (lib_path, common, options))
+
+#radial_movies for halo1
+if 'radial' not in skip_tasks:
+    options = '-obj halo -id 1 -np {:} -rmin 0.1'.format(args.n_process) + step_option
+    queue_command(PYTHON + ' %s/radial_movies.py %s %s' % (lib_path, common, options))
+
+#plot_galaxy_evolution for halo1
+if 'galaxy' not in skip_tasks:
+    options = '-id 1 -np {:}'.format(args.n_process)
+    queue_command(PYTHON + ' %s/time_evolution/plot_galaxy_evolution.py %s %s' % (lib_path, common, options))
+
+#plot_BH_evolution (logsink* が無ければ何もしない)
+if 'BH' not in skip_tasks:
+    if len(glob.glob(datadir + '/logsink*')) > 0:
+        queue_command(PYTHON + ' %s/time_evolution/plot_BH_evolution.py %s' % (lib_path, common))
+    else:
+        print("no logsink* in datadir -> skip plot_BH_evolution")
+
+#ugvtk (入れ子の一様格子 VTK) は動画にしない。読み込みは lib/ugvtk/ugvtk_load.py を使う。
 
 
 if __name__ == "__main__":
-    _run_queued_commands()
+    if args.dry_run:
+        print("\ndry run: nothing executed")
+        sys.exit()
+    os.makedirs(workdir, exist_ok=True)
+    nfail = _run_queued_commands()
+    if nfail > 0:
+        print("{:} command(s) failed".format(nfail), file=sys.stderr)
+        sys.exit(1)

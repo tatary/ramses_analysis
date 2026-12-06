@@ -99,6 +99,7 @@ from yt.data_objects.particle_filters import add_particle_filter
 import sys
 filedir = __file__.rsplit('/',1)[0]
 sys.path.append(filedir)
+import ramses_compat #出力形式 (ks版/takashi版) の違いを吸収するモジュール
 #print ("(KS DEBUG) sys.path = ", sys.path)
 
 
@@ -190,7 +191,7 @@ EPF= [('particle_family', 'b'),      #byte size
 # Create a dark matter particle filter
 # This will be code dependent, but this function here is true for enzo
 
-ds = yt.load(infofile_fp, extra_particle_fields=EPF)
+ds = ramses_compat.load(infofile_fp, extra_particle_fields=EPF)
 
 ad = ds.all_data()
 reg = ds.unit_registry
@@ -379,7 +380,10 @@ else:
     else:
         hc_name = glob.glob(dir_catalog+'/*/*')[0] #バージョンが変わってデフォルトでのカタログの名前が変わっているので注意 (e.g., halo_catalogs_fof/catalog/info_00007/info_00007.0.h5)
     print ("KS DEBUG hc_name: ", hc_name)
-    hds = yt.load(hc_name)
+    if finder_method == 'rock':
+        hds = ramses_compat.load_rockstar(hc_name) #rockstar-galaxies の構造体に対応
+    else:
+        hds = yt.load(hc_name)
 
     #カタログ用ディレクトリ2
     dir_catalog2="halo_catalogs_{:}/catalog2".format(finder_method)
@@ -401,10 +405,15 @@ else:
     hc2.create(save_halos=True) #再読み込みしてhalo catalogを作成 (今度はpython側にはデータが残る、新たに作成されるhdf5はfilterが効く)
 
     #再読み込みした際にfilterをかけて保存されたhdf5データを過去の保存場所にコピー（for backward compatibility）
-    hc_name2 = glob.glob(dir_catalog2+'/*/*')[0] #最近の名前 (再読み込みした際にできたファイル)
+    #MPI並列だとハローが rank ごとのファイル (halos_0.0.h5, halos_0.1.h5, ...) に分かれて保存される
+    #(Rockstar では rank 0 のファイルは空) ので、最初の 1 個をコピーするのではなく全部をつないで書く
+    comm.barrier()
     hc_name_old = "halo_catalogs_{:}/catalog/catalog.0.h5".format(finder_method) #古い名前
-    print ("copy {:} to {:} to absorb filename change depending on yt versions".format(hc_name2, hc_name_old))
-    shutil.copyfile(hc_name2, hc_name_old)
+    if rank == 0:
+        hc_names2 = sorted(glob.glob(dir_catalog2+'/*/*.h5')) #最近の名前 (再読み込みした際にできたファイル)
+        nhalo_merged = ramses_compat.merge_halo_catalogs(hc_names2, hc_name_old)
+        print ("merge {:} into {:} ({:} halos) to absorb filename change depending on yt versions".format(hc_names2, hc_name_old, nhalo_merged))
+    comm.barrier()
 
     #最後に表示、サイズゼロのカタログは後々のエラーの原因になり得るので削除
     if rank == 0:

@@ -100,6 +100,7 @@ sys.path.append(filedir)
 
 #scale factorのtableを取得するための関数
 from get_scale_factor_table import get_scale_factor_table
+import ramses_compat #出力形式 (ks版/takashi版) の違いを吸収するモジュール
 
 #------------------------------   paser  ----------------------------#
 parser = argparse.ArgumentParser(
@@ -344,7 +345,7 @@ def _yH2_floor(field, data):
 # -> J21 = 1e21 * c[cm/s]* nLW[cm-3]/4pi  * <hnu> / Delta nu = (where <hnu> = 12.4 eV, Delta nu = 2.4 eV/h)
 # see yt/frontends/ramses/fields.py for the definition of data["rt","photon_density_1"] in yt
 def _J21(field, data):
-    if 'photon_density_1' in dir(ds.fields.rt):
+    if IG_LW is not None:
         from yt.frontends.ramses.field_handlers import RTFieldFileHandler
         p = RTFieldFileHandler.get_rt_parameters(ds).copy()
         p.update(ds.parameters)
@@ -352,31 +353,29 @@ def _J21(field, data):
         cgs_h = 6.62606876e-27     #planck constant
         hnu_ave = 12.4e0           #average energy of LW photons in eV
         Delta_nu = 2.4e0/cgs_h           #energy range of LW photons in eV/h
-        NpLW=data['ramses-rt','Photon_density_1']*p["unit_pf"]/cgs_c #physical photon number density in cm-3
+        NpLW=data['ramses-rt','Photon_density_%d'%IG_LW]*p["unit_pf"]/cgs_c #physical photon number density in cm-3
         J21 = yt.YTArray(1e21 * cgs_c / (4*np.pi) * hnu_ave/Delta_nu * NpLW, '1')    #KS DEBUG
         return J21
 
 
 #physical LW photon density (independent of rt_c_frac in steady states)
 def _NpLW(field, data):
-    if 'photon_density_1' in dir(ds.fields.rt):
+    if IG_LW is not None:
         from yt.frontends.ramses.field_handlers import RTFieldFileHandler
         p = RTFieldFileHandler.get_rt_parameters(ds).copy()
         p.update(ds.parameters)
         cgs_c =  2.99792458e10     #light velocity
-        print ("ds.parameters", ds.parameters)
-        NpLW=data["ramses-rt","Photon_density_1"]*p["unit_pf"]/cgs_c
+        NpLW=data["ramses-rt","Photon_density_%d"%IG_LW]*p["unit_pf"]/cgs_c
         return NpLW
 
 #physical HI ionizing photon density (independent of rt_c_frac in steady states)
 def _NpHI(field, data):
-    if 'photon_density_2' in dir(ds.fields.rt):
+    if IG_HI is not None:
         from yt.frontends.ramses.field_handlers import RTFieldFileHandler
         p = RTFieldFileHandler.get_rt_parameters(ds).copy()
         p.update(ds.parameters)
         cgs_c =  2.99792458e10     #light velocity
-        print ("ds.parameters", ds.parameters)
-        NpHI=data["ramses-rt","Photon_density_2"]*p["unit_pf"]/cgs_c
+        NpHI=data["ramses-rt","Photon_density_%d"%IG_HI]*p["unit_pf"]/cgs_c
         return NpHI
 
 
@@ -385,7 +384,10 @@ def _NpHI(field, data):
 ###########################
 #yt.funcs.mylog.setLevel(1) #log表示レベルの設定
 
-ds = yt.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
+ds = ramses_compat.load(infofile_fp, fields=FIELDS, extra_particle_fields=EPF)
+#RT群の番号 (並びはコードによって違うので info_rt のエネルギー範囲から判定)
+IG_LW = ds.rt_group_ids.get('LW')  #LW (11.2-13.6 eV)
+IG_HI = ds.rt_group_ids.get('HI')  #HI ionizing (13.6-24.59 eV)
 
 if not args.DM_only:
     ds.add_field(("gas","my_H_nuclei_density"),function=_my_H_nuclei_density, units="cm**-3", sampling_type="cell")
@@ -1790,7 +1792,7 @@ if object_type == "sim":
     #全領域で計算
     print ('\n** plot around simulation box center')
     #計算領域の中心 in code_unit
-    pos_obj = yt.YTArray([0.5,0.5,0.5],input_units='code_length',registry = ds.unit_registry)
+    pos_obj = yt.YTArray([0.5,0.5,0.5],'code_length',registry = ds.unit_registry)
     
 
 #------- halo/dmax/diskの場合 -------#
@@ -1810,7 +1812,7 @@ elif object_type in ["halo","dmax","disk"]:
 
     #halos_dsのcode_lengthが1となっていて、単純にcenter=pos_objとすると不整合が生じるのでunit registryを変更
     #他の量については、plot時の影響は無さそうなのでこのままでok
-    pos_obj = yt.YTArray(pos_obj.in_units('cm'),input_units='cm',registry = ds.unit_registry).in_units('code_length')
+    pos_obj = yt.YTArray(pos_obj.in_units('cm'),'cm',registry = ds.unit_registry).in_units('code_length')
 
     print ('\n** plot around %d th most massive halo **'%(i_obj))
     print ('mass: %4.2e Msun'%(mass_obj))    

@@ -31,7 +31,9 @@
 #environment dependent setup
 #set DWARFDIR, PYTHON, import matplotlib
 from env_dep_setup import DWARFDIR,PYTHON,FFMPEG
-lib_path = DWARFDIR+'/python/lib'
+#lib_path = DWARFDIR+'/python/lib'
+import os
+lib_path = os.path.dirname(os.path.abspath(__file__)) #このファイルのあるディレクトリ (various_movies.py と同じ決め方)
 
 import numpy as np
 import subprocess

@@ -379,7 +379,7 @@ def read_step(step,q=None):
         #全領域で計算
         print ('\n** around simulation box center')
         #計算領域の中心 in code_unit
-        pos_obj = yt.YTArray([0.5,0.5,0.5],input_units='code_length',registry = ds.unit_registry)
+        pos_obj = yt.YTArray([0.5,0.5,0.5],'code_length',registry = ds.unit_registry)
 
         #limit to zoom region
         if object_type  == 'zoom':
@@ -430,7 +430,7 @@ def read_step(step,q=None):
 
         #halos_dsのcode_lengthが1となっていて、単純にcenter=pos_objとすると不整合が生じるのでunit registryを変更
         #他の量については、plot時の影響は無さそうなのでこのままでok
-        pos_obj = yt.YTArray(pos_obj.in_units('cm'),input_units='cm',registry = ds.unit_registry).in_units('code_length')
+        pos_obj = yt.YTArray(pos_obj.in_units('cm'),'cm',registry = ds.unit_registry).in_units('code_length')
         radius_obj = rvir_obj
 
 

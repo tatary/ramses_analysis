@@ -172,6 +172,14 @@ def gen_redshift_to_tUniv(Omega_m,Omega_l,hubble):
 hubble_constant  = 0.7                  #hubble_constant h [100 km/s/Mpc]
 omega_m = 0.27                              #omega matter
 omega_l = 0.73                              #omega lambda
+#datadir の info ファイルが読めればそちらの値を使う
+import ramses_compat
+_cosmo = ramses_compat.read_cosmology(datadir)
+if _cosmo is not None:
+    omega_m, omega_l, hubble_constant = _cosmo
+    print ("cosmological parameters from info file: omega_m = {:}, omega_l = {:}, h = {:}".format(omega_m, omega_l, hubble_constant))
+else:
+    print ("info file not found -> use default cosmological parameters: omega_m = {:}, omega_l = {:}, h = {:}".format(omega_m, omega_l, hubble_constant))
 redshift_to_tUniv = gen_redshift_to_tUniv(omega_m,omega_l,hubble_constant)
 vec_redshift_to_tUniv = np.vectorize(redshift_to_tUniv) #vectorize
 
