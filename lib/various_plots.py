@@ -840,6 +840,11 @@ def generate_plot_object(var,axis,center=None,data_source=None,width_str=None,ti
     #annotation等
     # if velocity: p.annotate_velocity(plot_args={"headwidth": 4}, factor=32) #velocity annotation
 
+    #axes_unit を明示的に設定し直す。yt 4.4 の ParticlePlot は引数の axes_unit が効かず (p._axes_unit_names が None)、
+    #yt が幅から単位を選ぶ。幅がちょうど 1 kpc のとき丸め誤差でパネルごとに kpc と pc に分かれ、
+    #軸を共有する 3 パネル図で kpc 側のパネルが点に潰れて真っ黒になっていた。
+    p.set_axes_unit(axes_unit)
+
     if velocity: 
         if not (object_type == "disk" and var in ["Sigma","sStar","sDM", "nHproj","Tproj","phiproj"]):
             p.annotate_velocity(plot_args={"headwidth": 4}, factor=32) #velocity annotation
