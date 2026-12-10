@@ -36,6 +36,15 @@ import argparse
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+#-------- 環境の確認 --------#
+# 子のスクリプトは sys.executable で起動するので、conda activate ytrock を忘れると
+# 全部のコマンドが import で落ちる。先に確かめて、その場で終わる。
+import importlib.util
+_missing = [m for m in ('numpy', 'matplotlib', 'yt') if importlib.util.find_spec(m) is None]
+if _missing:
+    sys.exit(f"[ERROR] {sys.executable} に {', '.join(_missing)} がありません。\n"
+             "        'conda activate ytrock' をしてから実行してください。")
+
 import numpy as np
 
 #-------- set local library path --------#
