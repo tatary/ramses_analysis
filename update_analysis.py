@@ -8,7 +8,8 @@
 #   解析スクリプト (ks 版 tutorial_2024hokudai/chatgpt_staged_fixed.py の takashi 版)
 #
 #   - 新しい出力に対してハローカタログ (Rockstar) を作成 (stage 1)
-#   - 図とムービーを作成・更新 (stage 2)
+#   - ハローの追跡表 halo_track.dat を更新 (stage 2; lib/halo_track.py)
+#   - 図とムービーを作成・更新 (stage 3)
 #   図の存在はハローカタログの存在から判定する。
 #   図とムービーの作成には various_movies.py、1D プロファイルには radial_movies.py、
 #   時間発展には time_evolution/plot_galaxy_evolution.py, plot_BH_evolution.py を使う。
@@ -80,14 +81,15 @@ parser.add_argument('-nm_hc', '--n_mpi_hc', type=int, default=3,
                     help='number of MPI processes for each Rockstar run (>= 3; default: 3)')
 parser.add_argument('--max_procs', type=int, default=int(os.getenv("MAX_PROCS", "1")),
                     help='number of commands of a stage executed concurrently (default: 1 or $MAX_PROCS)')
-parser.add_argument('-ids', '--halo_ids', type=str, default='1 2',
-                    help='halo ids (mass order) to be plotted (default: "1 2")')
+parser.add_argument('-ids', '--halo_ids', type=str, default='1 2 3 4',
+                    help='halo ids to be plotted (default: "1 2 3 4"). ids are those of <workdir>/halo_track.dat '
+                         '(mass order at its reference step, followed across steps by lib/halo_track.py)')
 parser.add_argument('-pvs', '--plot_variables', type=str,
                     default='pDM nT nmetal nyH2 nyHII nH T metal yHII nHproj pStar yH2 metalyH2 J21',
                     help='variables for various_movies.py (radiation: J21 G0 NpLW NpHI Np1 ... Np5)')
 parser.add_argument('-wl_halo', type=str, default='003 01 03 1 3 10 100',
                     help='plot widths [kpc] for halos')
-parser.add_argument('-wl_sim', type=str, default='10 100 whole',
+parser.add_argument('-wl_sim', type=str, default='10 30 100',
                     help='plot widths [kpc] for the simulation box')
 parser.add_argument('-nT_nth', type=float,
                     help='normalization for star-formation threshold curve in nT plane (passed to various_movies.py)')
@@ -191,12 +193,12 @@ step_min = int(steps_png.min())
 step_max = int(steps_png.max())
 print("steps for new pngs: {:} - {:}".format(step_min, step_max))
 
-#---------------- task queue (stage 1 -> stage 2) ----------------#
-_TASKS = {1: [], 2: []}
+#---------------- task queue (stage 1 -> stage 2 -> stage 3) ----------------#
+_TASKS = {1: [], 2: [], 3: []}
 
 
-def queue_command(cmd, stage=2):
-    """Queue shell command for later execution in specified stage (default 2)."""
+def queue_command(cmd, stage=3):
+    """Queue shell command for later execution in specified stage (default 3)."""
     print("[stage {:}] {:}".format(stage, cmd), flush=True)
     _TASKS.setdefault(stage, []).append(cmd)
 
@@ -243,7 +245,13 @@ if len(steps_new) > 0 and 'hc' not in skip_tasks:
         steps_new.min(), steps_new.max(), args.n_process_hc, args.n_mpi_hc)
     queue_command(PYTHON + ' %s/various_movies.py %s %s' % (lib_path, common, options), stage=1)
 
-#------------------ 図とムービーの作成 (stage 2) ---------------#
+#------------------ ハローの追跡表 (stage 2) ---------------#
+#workdir/halo_track.dat に新しい step の行を足す (無ければ、カタログのある最後の step を基準にして作る)。
+#halo の図は「i 番目に重いハロー」ではなく、この表の番号 i のハローを描く。
+n_track = max([int(i) for i in args.halo_ids.split()] + [4])
+queue_command(PYTHON + ' %s/halo_track.py %s -n %d' % (lib_path, workdir, n_track), stage=2)
+
+#------------------ 図とムービーの作成 (stage 3) ---------------#
 #various_movies for halos
 if 'halo' not in skip_tasks:
     for i_halo in args.halo_ids.split():
@@ -255,15 +263,17 @@ if 'sim' not in skip_tasks:
     options = "-obj sim" + step_option + " -wl '{:}'".format(args.wl_sim) + plot_option
     queue_command(PYTHON + ' %s/various_movies.py %s %s' % (lib_path, common, options))
 
-#radial_movies for halo1
+#radial_movies for halos
 if 'radial' not in skip_tasks:
-    options = '-obj halo -id 1 -np {:} -rmin 0.1'.format(args.n_process) + step_option
-    queue_command(PYTHON + ' %s/radial_movies.py %s %s' % (lib_path, common, options))
+    for i_halo in args.halo_ids.split():
+        options = '-obj halo -id {:} -np {:} -rmin 0.1'.format(i_halo, args.n_process) + step_option
+        queue_command(PYTHON + ' %s/radial_movies.py %s %s' % (lib_path, common, options))
 
-#plot_galaxy_evolution for halo1
+#plot_galaxy_evolution for halos
 if 'galaxy' not in skip_tasks:
-    options = '-id 1 -np {:}'.format(args.n_process)
-    queue_command(PYTHON + ' %s/time_evolution/plot_galaxy_evolution.py %s %s' % (lib_path, common, options))
+    for i_halo in args.halo_ids.split():
+        options = '-id {:} -np {:}'.format(i_halo, args.n_process)
+        queue_command(PYTHON + ' %s/time_evolution/plot_galaxy_evolution.py %s %s' % (lib_path, common, options))
 
 #plot_BH_evolution (logsink* が無ければ何もしない)
 if 'BH' not in skip_tasks:

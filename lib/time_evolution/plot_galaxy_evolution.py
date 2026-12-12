@@ -92,6 +92,7 @@ from yt.data_objects.particle_filters import add_particle_filter
 #scale factorのtableを取得するための関数
 from get_scale_factor_table import get_scale_factor_table
 import ramses_compat #出力形式 (ks版/takashi版) の違いを吸収するモジュール
+import halo_track    #ハローの番号を step をまたいで固定する (halo_track.dat)
 
 
 if __name__ == "__main__":
@@ -478,11 +479,16 @@ def read_step(step,q=None):
         #(i_obj)番目に重たいハローを取得
         ad_hc=hc.halos_ds.all_data()
         Nhalo = len(ad_hc['particle_mass'])
-        if i_obj > Nhalo:
-            print ("i_obj = {:} but the total nubmer of halo = {:}\nexiting...".format(i_obj,Nhalo))
-            sys.exit()    
+        #追跡表 (workdir/halo_track.dat; halo_track.py) があれば番号 i_obj のハロー、無ければ (i_obj)番目に重たいハロー
+        arg_halo = halo_track.select(workdir, step, i_obj, ad_hc['particle_mass'].in_units('Msun'), ad_hc['particle_identifier'])
+        if arg_halo is None:
+            print ("halo {:} is not available at step {:} (total number of halos = {:})\nskip step {:}".format(i_obj,step,Nhalo,step), flush=True)
+            if q is not None:
+                q.put(None,block=False) #for multiprocessing
+                return
+            else:
+                return None
 
-        arg_halo=np.argsort(ad_hc['particle_mass'])[-(i_obj)] # 対応するハローのindex
         mvir_obj=ad_hc['particle_mass'][arg_halo].in_units('Msun')
         pos_obj=ad_hc['particle_position'][arg_halo]
         rvir_obj=ad_hc['virial_radius'][arg_halo].in_units('kpc')

@@ -16,12 +16,18 @@ nohup python ~/src/ramses_analysis/update_analysis.py M1e10_in_M5e11 -np 4 > M1e
 - データは `/home/takashi/synology2/smbh/<run_name>` から読む (`-dd` で変更)、結果は `./<run_name>` (`-wd` で変更)。
 - ハローカタログ (`analysis/NNNNN/halo_catalogs_rock/catalog/catalog.0.h5`) がまだ無い step だけを処理する。
   中身が揃っていない `output_NNNNN` (転送中の空ディレクトリなど) は無視する。
-- stage 1: Rockstar のハローカタログ。stage 2: halo / sim の図と動画、radial profile、halo の時間発展、BH の時間発展。
+- stage 1: Rockstar のハローカタログ。stage 2: ハローの追跡表。stage 3: halo / sim の図と動画、radial profile、halo の時間発展、BH の時間発展。
+- halo1..halo4 は「その step で i 番目に重いハロー」ではなく、追跡表 `<run_name>/halo_track.dat` の番号 i のハロー。
+  質量の近いハローがあると順位は step ごとに入れ替わるので、基準 step (表を作ったときの最後の step) で重い順に付けた番号を、
+  カタログの位置・速度・質量で前後の step へつないである (`lib/halo_track.py`; 合体したら番号の小さい方が引き継ぐ)。
+  表の行は足すだけで変えないので、新しい出力が来ても過去の図は作り直さない。表が無いランでは従来どおり質量の順位。
+  番号を付け直すときは表と halo の図を消して作り直す (`-sb 1 --skip hc`)。
+- sim は箱の中心を中心にした図 (既定の幅 10, 30, 100 kpc)。
 - `-sb/-se` で範囲指定、`--force_renew_png` で作り直し、`--skip "radial galaxy"` でタスクを省く、
   `-pvs` で変数 (放射は `J21 G0 NpLW NpHI Np1..Np5`)、`-wl_halo/-wl_sim` で図の幅 [kpc]。
 - `conda run -n ytrock ...` で呼ぶときは `--no-capture-output` を付ける (付けないと終了まで出力が見えない)。
 
-結果: `<run_name>/analysis/NNNNN/{halo1,halo2,sim}/*.png`, `<run_name>/movie/`, `<run_name>/time_evolution/`。
+結果: `<run_name>/analysis/NNNNN/{halo1,...,halo4,sim}/*.png`, `<run_name>/movie/`, `<run_name>/time_evolution/`。
 
 ## 形式の違い (lib/ramses_compat.py)
 
