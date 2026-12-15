@@ -208,6 +208,10 @@ def _run_queued_commands():
     #子プロセスの python3 / mpirun が ytrock のものになるように PATH の先頭に置く
     env = os.environ.copy()
     env["PATH"] = os.path.dirname(PYTHON) + os.pathsep + env.get("PATH", "")
+    #図は画面なしで描く: DISPLAY があると画面つきの backend になり、ssh の X 転送が切れた瞬間に
+    #描画中のプロセスが "XIO: fatal IO error" で落ちて、その step の残りの図が抜ける
+    env.pop("DISPLAY", None)
+    env["MPLBACKEND"] = "Agg"
     nfail = 0
     for stage in sorted(_TASKS.keys()):
         cmds = _TASKS[stage]
