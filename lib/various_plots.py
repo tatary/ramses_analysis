@@ -1740,7 +1740,7 @@ def generate_plots(title=None, center=None,data_source=None,width_str=None):
 
     #nmetal-diagram
     if 'nmetal' in pvars: 
-        generate_phase_plot('nmetal',data_source=region,width_str=width_str,file_info=infofile_fp,xmin=1e-6,xmax=1e8,ymin=1e-8,ymax=1e1)
+        generate_phase_plot('nmetal',data_source=region,width_str=width_str,file_info=infofile_fp,xmin=1e-6,xmax=1e8,ymin=1e-8,ymax=1e2)
 
     #nyH2-diagram
     if 'nyH2' in pvars: 
@@ -1757,7 +1757,7 @@ def generate_plots(title=None, center=None,data_source=None,width_str=None):
 
     #metalyH2-diagram
     if 'metalyH2' in pvars: 
-        generate_phase_plot('metalyH2',data_source=region,width_str=width_str,file_info=infofile_fp,xmin=1e-8,xmax=1e1,ymin=1e-9,ymax=1e0)
+        generate_phase_plot('metalyH2',data_source=region,width_str=width_str,file_info=infofile_fp,xmin=1e-8,xmax=1e2,ymin=1e-9,ymax=1e0)
 
     #pDM
     if 'pDM' in pvars: 
