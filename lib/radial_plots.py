@@ -1272,7 +1272,7 @@ for i in range(Nr):
     fmt='{:3d} {:5d}' + ' {:.6e}'*17 + '\n'
     ofl.write(fmt.format(i, Ncell1D[i], rbin[i], rgas1D[i], rho1D[i]*rho2nH, T1D[i], 
                          Menc1D[i], vr1D[i], vturb1D[i], cs1D[i],
-                         vx1D[i], vy1D[i], vy1D[i], jx1D[i], jy1D[i], jz1D[i],
+                         vx1D[i], vy1D[i], vz1D[i], jx1D[i], jy1D[i], jz1D[i],
                          dEkin1D[i], dEth1D[i], dMom1D[i]))
 
 ofl.close()
